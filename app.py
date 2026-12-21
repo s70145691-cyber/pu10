@@ -6,7 +6,7 @@ st.set_page_config(page_title="PU10 - Exam Hacker", page_icon="📚")
 st.title("📚 PU10: Karnataka PU Top 10 Repeated Questions")
 st.write("Upload your chapter PDF + optional past question papers to get exact board-pattern questions.")
 
-key = 
+key = st.secrets["GROQ_API_KEY"]
 
 subject = st.selectbox("Select Subject", ["Physics", "Chemistry", "Mathematics", "Computer Science", "Biology"])
 pdf = st.file_uploader("1. Upload Chapter PDF (Required)", type=["pdf"])
