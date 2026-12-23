@@ -1,18 +1,16 @@
+import os
+import glob
 import base64
 import streamlit as st
 from groq import Groq
 from pypdf import PdfReader
 
-def extract_full_chapter(pdf_file, max_chars=22000):
+def extract_full_chapter(pdf_file, max_chars=16000):
     reader = PdfReader(pdf_file)
-    total_pages = len(reader.pages)
-    if total_pages == 0:
-        return ""
     all_pages = [p.extract_text() or "" for p in reader.pages]
     full_text = "\n".join(all_pages)
     if len(full_text) <= max_chars:
         return full_text
-    # Evenly sample start, middle, and end (summary/exercises) across all pages
     third = max_chars // 3
     mid_start = max(0, (len(full_text) // 2) - (third // 2))
     return (
@@ -21,60 +19,115 @@ def extract_full_chapter(pdf_file, max_chars=22000):
         "\n--- CHAPTER END & SUMMARY ---\n" + full_text[-third:]
     )
 
-st.set_page_config(page_title="PU10 - Exam Hacker & AI Tutor", page_icon="📚")
-st.title("📚 PU10: Karnataka PU Exam Hacker & AI Tutor")
+def load_model_papers(puc_class, subject, max_chars=18000):
+    class_tag = puc_class.replace(" ", "").lower()
+    subj_tag = subject.replace(" ", "").lower()
+    matched_files = []
+    for filepath in sorted(glob.glob("papers/*")):
+        filename = os.path.basename(filepath).lower()
+        if class_tag in filename and subj_tag in filename and (filename.endswith(".pdf") or filename.endswith(".txt")):
+            matched_files.append(filepath)
+
+    if not matched_files:
+        return "", []
+
+    combined_papers = ""
+    loaded_names = []
+    per_file_budget = max(3000, max_chars // len(matched_files))
+    for filepath in matched_files:
+        fname = os.path.basename(filepath)
+        try:
+            if fname.lower().endswith(".txt"):
+                with open(filepath, "r", encoding="utf-8", errors="ignore") as f:
+                    text = f.read()
+            else:
+                reader = PdfReader(filepath)
+                text = "\n".join(p.extract_text() or "" for p in reader.pages)
+
+            if len(text.strip()) > 100:
+                combined_papers += f"\n=== OFFICIAL KSEAB MODEL PAPER: {fname} ===\n" + text[:per_file_budget]
+                loaded_names.append(fname)
+        except Exception:
+            pass
+    return combined_papers[:max_chars], loaded_names
+
+SUBJECT_LIST = ["Physics", "Chemistry", "Mathematics", "ComputerScience", "Biology", "Kannada", "English"]
+
+st.set_page_config(page_title="PU10 - Official Karnataka PU Exam Hacker", page_icon="📚")
+st.title("📚 PU10: Official Karnataka PU Exam Hacker")
+st.caption("Grounded in official KSEAB Current-Year Model Question Papers & NCERT/State Textbooks.")
 
 key = st.secrets["GROQ_API_KEY"]
 client = Groq(api_key=key)
 
-tab1, tab2, tab3 = st.tabs(["🔥 Top 10 Questions", "🎯 15-Mark NCERT MCQs", "🤖 AI Doubt Tutor"])
+tab1, tab2, tab3 = st.tabs(["🔥 Model Paper Questions", "🎯 15-Mark Chapter MCQs", "🤖 AI Doubt Tutor"])
 
 with tab1:
-    st.write("Upload your chapter PDF—our AI scans the entire chapter (start, middle & summary) against Karnataka PU Board past trends.")
     puc_class1 = st.radio("Select Class:", ["1st PUC", "2nd PUC"], horizontal=True, key="cls1")
-    subject = st.selectbox("Select Subject", ["Physics", "Chemistry", "Mathematics", "Computer Science", "Biology"], key="sub1")
+    subject = st.selectbox("Select Subject:", SUBJECT_LIST, key="sub1")
+    papers_text, loaded_papers = load_model_papers(puc_class1, subject)
+
+    if loaded_papers:
+        st.success(f"✅ Official KSEAB Model Papers Loaded ({len(loaded_papers)}): {', '.join(loaded_papers)}")
+    else:
+        st.warning(f"⚠️ No model papers found in `papers/` for {puc_class1} {subject} yet.")
+
     pdf = st.file_uploader("Upload Chapter PDF", type=["pdf"], key="pdf1")
 
-    if pdf and st.button("Generate Top 10 Board Questions"):
-        with st.spinner("Scanning entire chapter & matching Karnataka PU past exam trends..."):
-            chapter_text = extract_full_chapter(pdf)
-            prompt = f"""You are a senior Karnataka {puc_class1} {subject} Board examiner with complete knowledge of KSEAB/PUE previous year question papers (2015–2026) and NCERT textbooks.
-Analyze the entire chapter below (covering start, middle, and end summary/exercises) and extract the Top 10 most repeatedly asked board exam questions strictly following the Karnataka PU blueprint:
-- 2 One-Mark Questions (Definitions / Units / Direct concepts)
-- 3 Two-Mark Questions (Short concepts / laws / formulas)
-- 3 Three-Mark Questions (Derivations / medium numericals)
-- 2 Five-Mark Questions (Major derivations / long problems)
+    if pdf and st.button("Extract Model Paper Blueprint Questions"):
+        if not loaded_papers:
+            st.error("Please upload the official KSEAB model paper PDF for this subject into the GitHub `papers/` folder first.")
+        else:
+            with st.spinner("Matching your chapter against this year's official KSEAB Model Question Papers..."):
+                chapter_text = extract_full_chapter(pdf)
+                prompt = f"""You are a senior Karnataka {puc_class1} {subject} Board Exam Analyst.
+Your job is to cross-check the uploaded CHAPTER TEXT against this year's OFFICIAL KSEAB MODEL QUESTION PAPERS provided below.
 
-For each question, mention why it is high-probability (e.g., frequently repeated in PU Board exams / key summary concept) and provide a clear, step-by-step board-ready answer.
+STRICT ACCURACY RULES:
+1. DO NOT invent or guess random questions.
+2. First, extract ALL exact questions from the OFFICIAL KSEAB MODEL QUESTION PAPERS below that belong to this chapter, citing the exact model paper filename for each (e.g., [Source: {loaded_papers[0]}]).
+3. Next, using the exact question style, marks weightage, and blueprint pattern seen in those official model papers, highlight the top high-probability questions from the CHAPTER TEXT (across 1-Mark, 2-Mark, 3-Mark, and 5-Mark sections) up to 10 total questions—clearly labeling which ones are **Direct Model Paper Questions** vs. **Model-Pattern Chapter Questions**.
+4. Provide crisp, full-marks Karnataka PU board-ready answers for every question.
 
 CHAPTER TEXT:
-{chapter_text}"""
+{chapter_text}
 
-            res = client.chat.completions.create(
-                model="openai/gpt-oss-120b",
-                messages=[{"role": "user", "content": prompt}]
-            )
-            st.markdown(res.choices[0].message.content)
-            st.download_button("📥 Download Questions & Answers (.txt)", res.choices[0].message.content, file_name=f"PU10_{puc_class1}_{subject}_Top10.txt")
+OFFICIAL KSEAB MODEL QUESTION PAPERS:
+{papers_text}"""
+
+                res = client.chat.completions.create(
+                    model="openai/gpt-oss-120b",
+                    messages=[{"role": "user", "content": prompt}]
+                )
+                st.markdown(res.choices[0].message.content)
+                st.download_button("📥 Download Model Paper Questions (.txt)", res.choices[0].message.content, file_name=f"PU10_Model_{puc_class1}_{subject}.txt")
 
 with tab2:
-    st.write("Scans the entire chapter—including middle sections & final Summary boxes—to generate 15 board-level MCQs!")
     puc_class2 = st.radio("Select Class:", ["1st PUC", "2nd PUC"], horizontal=True, key="cls2")
-    mcq_subject = st.selectbox("Select Subject", ["Physics", "Chemistry", "Mathematics", "Computer Science", "Biology"], key="sub2")
-    mcq_pdf = st.file_uploader("Upload NCERT Chapter PDF", type=["pdf"], key="pdf2")
+    mcq_subject = st.selectbox("Select Subject:", SUBJECT_LIST, key="sub2")
+    mcq_papers_text, mcq_loaded = load_model_papers(puc_class2, mcq_subject)
 
-    if mcq_pdf and st.button("Generate 15 Full-Chapter MCQs"):
-        with st.spinner("Scanning start, middle & summary boxes for 1-mark MCQ traps..."):
+    if mcq_loaded:
+        st.info(f"📚 Cross-checking against {len(mcq_loaded)} Official Model Paper(s) + full chapter.")
+
+    mcq_pdf = st.file_uploader("Upload Chapter PDF", type=["pdf"], key="pdf2")
+
+    if mcq_pdf and st.button("Generate 15 Model-Pattern MCQs"):
+        with st.spinner("Scanning chapter start, middle & summary + official model paper 1-markers..."):
             ch_text = extract_full_chapter(mcq_pdf)
-            mcq_prompt = f"""You are a Karnataka {puc_class2} {mcq_subject} Board paper setter creating the 15-mark MCQ section based on past KSEAB/PUE exam trends and NCERT textbooks.
-Read the chapter sections below (Start, Middle, and End Summary/Exercises). Pick 15 high-probability 1-mark Multiple Choice Questions evenly distributed across the beginning, middle, and final summary boxes of the chapter—targeting hidden NCERT lines, exceptions, units, formulas, and repeated board 1-markers.
+            mcq_prompt = f"""You are a Karnataka {puc_class2} {mcq_subject} Board paper setter creating the 15-mark MCQ section based on this year's official KSEAB Model Question Papers.
+First, include any real 1-mark MCQs from the OFFICIAL KSEAB MODEL QUESTION PAPERS below that belong to this chapter (cite the filename).
+Second, fill the remaining slots up to 15 total MCQs by converting exact factual lines, definitions, units, and exceptions from the Start, Middle, and Summary sections of the CHAPTER TEXT into 1-mark MCQs matching the official model paper difficulty.
 Format each clearly as:
 Q1. [Question]
 A) ...  B) ...  C) ...  D) ...
-**Answer:** [Correct Option] — *Concept & Chapter Section (Start / Middle / Summary)*
+**Answer:** [Correct Option] — *Source: [Model Paper Filename OR Exact Chapter Section]*
 
 CHAPTER TEXT:
-{ch_text}"""
+{ch_text}
+
+OFFICIAL KSEAB MODEL QUESTION PAPERS:
+{mcq_papers_text}"""
 
             res = client.chat.completions.create(
                 model="openai/gpt-oss-120b",
