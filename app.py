@@ -20,13 +20,18 @@ def extract_full_chapter(pdf_file, max_chars=16000):
     )
 
 def load_model_papers(puc_class, subject, max_chars=18000):
-    class_tag = puc_class.replace(" ", "").lower()
-    subj_tag = subject.replace(" ", "").lower()
+    class_keys = ["1st", "first", "i_puc", "ipuc"] if "1st" in puc_class else ["2nd", "second", "ii_puc", "iipuc"]
+    subj_key = "math" if subject == "Mathematics" else ("computer" if subject == "ComputerScience" else subject.lower())
+
+    all_candidates = sorted(set(glob.glob("papers/*") + glob.glob("*")))
     matched_files = []
-    for filepath in sorted(glob.glob("papers/*")):
+    for filepath in all_candidates:
+        if not os.path.isfile(filepath):
+            continue
         filename = os.path.basename(filepath).lower()
-        if class_tag in filename and subj_tag in filename and (filename.endswith(".pdf") or filename.endswith(".txt")):
-            matched_files.append(filepath)
+        if (filename.endswith(".pdf") or filename.endswith(".txt")):
+            if any(k in filename for k in class_keys) and subj_key in filename:
+                matched_files.append(filepath)
 
     if not matched_files:
         return "", []
@@ -44,7 +49,7 @@ def load_model_papers(puc_class, subject, max_chars=18000):
                 reader = PdfReader(filepath)
                 text = "\n".join(p.extract_text() or "" for p in reader.pages)
 
-            if len(text.strip()) > 100:
+            if len(text.strip()) > 50:
                 combined_papers += f"\n=== OFFICIAL KSEAB MODEL PAPER: {fname} ===\n" + text[:per_file_budget]
                 loaded_names.append(fname)
         except Exception:
@@ -70,13 +75,13 @@ with tab1:
     if loaded_papers:
         st.success(f"✅ Official KSEAB Model Papers Loaded ({len(loaded_papers)}): {', '.join(loaded_papers)}")
     else:
-        st.warning(f"⚠️ No model papers found in `papers/` for {puc_class1} {subject} yet.")
+        st.warning(f"⚠️ No readable model papers found for {puc_class1} {subject} yet.")
 
     pdf = st.file_uploader("Upload Chapter PDF", type=["pdf"], key="pdf1")
 
     if pdf and st.button("Extract Model Paper Blueprint Questions"):
         if not loaded_papers:
-            st.error("Please upload the official KSEAB model paper PDF for this subject into the GitHub `papers/` folder first.")
+            st.error("Please ensure the official KSEAB model paper PDF for this subject is uploaded to GitHub.")
         else:
             with st.spinner("Matching your chapter against this year's official KSEAB Model Question Papers..."):
                 chapter_text = extract_full_chapter(pdf)
